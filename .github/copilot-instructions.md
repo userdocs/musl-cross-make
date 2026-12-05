@@ -1,36 +1,46 @@
-# Bash Scripting
+# Repository & Cross-Project Instructions
 
-- Always use `#!/bin/bash` as the shebang.
-- Use `printf '%s'` for printing strings and `printf '%b'` for escape sequences. **Avoid using `echo`.**
-- Comment code to explain changes and logic.
+## Repository-Specific Context
+
+- Always read [repo-context.md](../.agents/rules/repo-context.md) first for repository-specific variant rules, script ownership, external development/test repositories, and CI lint overrides.
+- Canonical shared guidelines live in [AGENTS.md](../AGENTS.md).
+- When asked to audit a script against its intended behaviour (or via `/audit`), follow [SKILL.md](../.agents/skills/script-audit/SKILL.md) strictly and stop after Phase 4 unless explicitly told `run phase 5`.
+
+## Bash Scripting
+
+- Always use `#!/bin/bash` as the shebang for project scripts (unless `.agents/rules/repo-context.md` marks an upstream POSIX `#!/bin/sh` file).
+- Use `printf '%s'` for printing literal strings and `printf '%b'` for escape sequences. **Avoid using `echo`.**
+- Comment code to explain non-obvious changes and logic.
+- Validate modified Bash scripts with `bash -n`, `shellcheck -s bash` (honoring repo CI `SHELLCHECK_OPTS` if defined), and `shfmt -ci -sr -i 0` (honoring repo `.editorconfig` and `SHFMT_OPTS`).
+- Respect `.editorconfig` across all files (UTF-8, LF line endings, final newline, tabs for shell scripts, 2-space indentation for `.md`, `.json`, `.yml`, and `.yaml`).
 - For Bash/shell questions, consult [mywiki.wooledge.org](https://mywiki.wooledge.org) or [BashFAQ](https://mywiki.wooledge.org/BashFAQ) first. **Provide a source link when possible.**
 
-# GitHub Workflows
+## GitHub Workflows
 
-- In reusable workflows, jobs that use outputs from other jobs **must** include those jobs in their `needs` section to avoid null variables.
+- In reusable workflows, jobs that consume outputs from other jobs **must** include those producer jobs in their `needs` section to prevent null variables.
 - Do not use outdated GitHub Actions in workflow code.
-- The `gh` CLI cannot get the ID of a workflow it started with `gh run workflow`; you must list runs after and extract the ID.
+- The `gh` CLI cannot return the run ID directly from `gh workflow run`; list runs afterward (`gh run list`) and extract the ID.
 
-# GCC / Binutils
+## GCC / Binutils / musl Toolchains
 
-- Only use `--static` (not `-static`) to create static toolchain binaries. Using `-static` alone can cause errors (e.g., missing POSIX threads).
-- When working with `../config.mak`, always load options from both `../gcc-configure-options.md` and `../gcc-configure-options-recursive.md`.
-- The binutils gold linker is deprecated. Use `ld=default` and `--disable-gold`.
-- The toolchain is dynamically linked and supports LTO (`-flto`) and `-fuse-linker-plugin`.
-- The toolchain uses GCC's bundled zlib (not `--with-system-zlib`) for cross-compiler portability.
-- The toolchain binaries depend on host shared libraries (gmp, mpfr, mpc, isl, libstdc++).
-- When deploying outside Docker, ensure these shared libraries are available on the host.
-- Only set linker options like `LDFLAGS` when linking, **not** when building libraries.
-- GNU libtool redefines `-static`; to ensure static linking, use `--static` or `-Wl,-static` in `LDFLAGS` (possibly with `-static`).
-- When building OpenSSL statically, do **not** use `openssl -static` (it disables threads, PIE, PIC). For `-static-pie` binaries with musl/Alpine, use the correct flags.
-- Do **not** suggest glibc-only flags or glibcisms for musl toolchains.
+- **Check which repository variant is active (`config.mak` and repo name) before changing static linking or LTO flags:**
+  - **`qbt-musl-cross-make` (fully static host toolchain, no LTO):** Host GCC/binutils (`-static --static`, `--disable-shared`, `--disable-plugins`, `--disable-lto` in `config.mak`) and `mold` (`+crt-static` in `litecross/Makefile`) are linked fully statically against musl. Because static musl-linked host binaries cannot dynamically load (`dlopen`) LTO plugins, do **not** use `-flto`, `-fuse-linker-plugin`, `--enable-lto`, `--enable-plugins`, `--enable-plugin`, or add any LTO settings.
+  - **`musl-cross-make` (dynamic host toolchain with LTO plugin support):** Host GCC/binutils (`--enable-shared`, `--enable-lto`, `--enable-plugins`, `--enable-plugin`, without `-static --static` in `LINKER_FLAGS`) and `mold` (`-crt-static` in `litecross/Makefile`) keep host musl dynamic specifically so they can `dlopen` the LTO plugin. LTO and plugin flags are intentional here — do **not** force `-static` / `--static` onto host `LINKER_FLAGS` or disable LTO/plugins.
+- Whenever creating static binaries (such as static toolchain binaries in `qbt-musl-cross-make` or static downstream targets), use `--static` (not `-static` alone). Using `-static` alone can cause link errors (such as missing POSIX threads).
+- When working with `config.mak` (or `../config.mak`), load options from `help/gcc-configure-options.md` and `help/gcc-configure-options-recursive.md` (or `../gcc-configure-options*.md`) when present in the repository.
+- The binutils gold linker is deprecated; use `ld=default` (`--enable-ld=default`) and `--disable-gold`.
+- Only set linker options such as `LDFLAGS` when linking, **not** when building static libraries.
+- GNU libtool redefines `-static`; to enforce static linking through libtool, use `--static` or `-Wl,-static` in `LDFLAGS` (optionally paired with `-static`).
+- When building OpenSSL statically, do **not** pass `openssl -static` (it disables threads, PIE, and PIC). Use the appropriate flags for `-static-pie` binaries on musl/Alpine.
+- Do **not** suggest glibc-only flags or glibcisms for musl targets.
 
-# Debugging
+## Debugging
 
-- To debug with QEMU:  
-  Run `qemu -g <port> <binary>` (e.g., `qemu -g 1234 ./qbt-nox-static`), then connect with `gdb ./qbt-nox-static` in another terminal.
+- To debug static cross-compiled binaries with QEMU:
+  Run `qemu -g <port> <binary>` (for example, `qemu -g 1234 ./qbt-nox-static`), then attach from another terminal with `gdb ./qbt-nox-static`.
 
 ---
-**Reference:**  
-- [mywiki.wooledge.org](https://mywiki.wooledge.org)  
+
+**References:**
+- [mywiki.wooledge.org](https://mywiki.wooledge.org)
 - [BashFAQ](https://mywiki.wooledge.org/BashFAQ)
