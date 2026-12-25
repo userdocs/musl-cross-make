@@ -214,7 +214,7 @@ install-gcc: | obj_gcc/.lc_built
 #
 # mold v3+ is written in Rust and built with Cargo (Rust >= 1.95 and a C compiler
 # are required). The CMake options and the oneTBB dependency are gone; mimalloc,
-# zstd and BLAKE3 are bundled and the system zlib is linked when available.
+# zstd, BLAKE3 and zlib-rs are bundled.
 # Default Cargo features build mold for all targets (replaces MOLD_TARGETS).
 ifneq ($(MOLD_SRCDIR),MOLD_SRCDIR_not_set)
 
@@ -231,7 +231,7 @@ mold_src: | $(MOLD_SRCDIR)
 # Build artifacts go to obj_mold/target so the shared source tree stays clean;
 # install-mold.sh reads CARGO_TARGET_DIR to find them.
 # CFLAGS are picked up by the cc crate for the C parts (mimalloc, zstd, BLAKE3,
-# lto-message.c and mold-wrapper.so, which mold's build.rs compiles with the C compiler).
+# lto-message.c and mold-wrapper.so, which mold-elf's build.rs compiles with the C compiler).
 MOLD_CARGO_TARGET_DIR = $(CURDIR)/obj_mold/target
 MOLD_CARGO_ENV = \
 	CARGO_TARGET_DIR="$(MOLD_CARGO_TARGET_DIR)" \
@@ -239,21 +239,21 @@ MOLD_CARGO_ENV = \
 
 # Mostly-static link (equivalent of the old MOLD_MOSTLY_STATIC=ON): the musl libc stays
 # dynamic so mold can dlopen the LTO plugin; -crt-static is required because rustc defaults
-# to static on musl hosts. Passed via `cargo rustc` so it only affects the final binary.
-# -static/--static/-pthread are dropped as they would force a fully static link.
-# With -crt-static off, rustc's unwind crate links libgcc_s (or libunwind) dynamically
-# on musl; this is an accepted host-library dependency, like gmp/mpfr/libstdc++.
+# to static on musl hosts (also set in mold >= 3.1.0 .cargo/config.toml). Passed via `cargo rustc`
+# so it only affects the final binary. -static/--static/-pthread are dropped as they would force
+# a fully static link. With -crt-static off, rustc's unwind crate links libgcc_s (or libunwind)
+# dynamically on musl; this is an accepted host-library dependency, like gmp/mpfr/libstdc++.
 MOLD_STATIC_RUSTFLAGS = -C target-feature=-crt-static -C strip=symbols \
 	$(foreach f,$(filter-out -static --static -pthread,$(LINKER_FLAGS)),-C link-arg=$(f))
 
-# Building mold-cli (default features = all targets) also builds the mold crate,
-# whose build.rs writes mold-wrapper.so into the release directory.
+# Building mold (default features = all targets) also builds mold-elf,
+# whose build.rs compiles mold-wrapper.so for embedding into the binary.
 obj_mold/.lc_built: | obj_mold mold_src
-	cd mold_src && $(MOLD_CARGO_ENV) cargo rustc --release --locked -p mold-cli --bin mold -- $(MOLD_STATIC_RUSTFLAGS)
+	cd mold_src && $(MOLD_CARGO_ENV) cargo rustc --release --locked -p mold --bin mold -- $(MOLD_STATIC_RUSTFLAGS)
 	touch $@
 
-# mold looks for mold-wrapper.so next to itself and in ../lib/mold, so with the
-# default $(PREFIX)/lib layout the toolchain stays relocatable and MOLD_LIBDIR is not needed.
+# mold-wrapper.so is embedded in the mold executable (mold >= 3.1.0), and install-mold.sh
+# uses a relative symlink for libexec/mold/ld so the installed toolchain stays relocatable.
 install-mold: | obj_mold/.lc_built
 	cd mold_src && CARGO_TARGET_DIR="$(MOLD_CARGO_TARGET_DIR)" PREFIX="$(OUTPUT)" DESTDIR="$(DESTDIR)" ./install-mold.sh
 	ln -sf mold $(DESTDIR)$(OUTPUT)/bin/$(TARGET)-ld.mold
